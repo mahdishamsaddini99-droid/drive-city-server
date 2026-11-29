@@ -1,6 +1,7 @@
 // ======================================================
-// DRIVE CITY — سرور آنلاین (نسخه ۳)
+// DRIVE CITY — سرور آنلاین (نسخه ۴)
 // اکانت‌ها ذخیره می‌شن، ماشین‌های پارک‌شده و آیتم‌های روی زمین برای همه دیده می‌شن
+// جدید: رنگ ماشین‌ها برای بقیه دیده می‌شه + هلیکوپتر فقط وقتی سواریش دیده می‌شه
 // ======================================================
 const express = require('express');
 const http = require('http');
@@ -15,7 +16,12 @@ const GOLD_PASSWORD = process.env.GOLD_PASSWORD || '5538';   // رمز پک طل
 const ITEM_LIFETIME_MS = 5 * 60 * 1000;   // آیتم روی زمین چند دقیقه بمونه
 const MAX_DROPPED_ITEMS = 300;
 const ITEM_TYPES = ['carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
-const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus'];
+// ماشین‌هایی که پارک می‌شن و برای بقیه می‌مونن.
+// هلیکوپتر و جت‌اسکی عمداً توی لیست نیستن: فقط وقتی کسی سوارشونه برای بقیه دیده می‌شن.
+const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass'];
+// رنگ‌های مجاز ماشین (باید با لیست رنگ‌های بازی یکی باشه)
+const CAR_COLOR_IDS = ['gold', 'white', 'black', 'red', 'pink', 'purple', 'blue', 'special'];
+const cleanColor = (c) => (CAR_COLOR_IDS.includes(String(c)) ? String(c) : 'white');
 
 const app = express();
 app.use(express.json());
@@ -255,6 +261,7 @@ function registerPlayer(socket, playerId, name, hasBlueTick, sendState) {
     p.syncLockUntil = Date.now() + 4000;   // چند ثانیه‌ی اول، سکه‌ی کهنه‌ی گوشی روی سرور نوشته نشه
   }
 
+  // بازیکن‌های فعلی (رنگ ماشین‌شون هم توی p.vehicleColor هست و همراه می‌ره)
   const currentPlayers = {};
   for (const id in players) {
     if (id !== socket.id && players[id].playerId) currentPlayers[id] = players[id];
@@ -289,7 +296,7 @@ app.get('/checkBan/:playerId', (req, res) => {
 io.on('connection', (socket) => {
   players[socket.id] = {
     id: socket.id, playerId: null, name: 'ناشناس', hasBlueTick: false,
-    x: 0, y: 0, z: 0, rotation: 0, vehicleType: 'walking', skin: 'boy',
+    x: 0, y: 0, z: 0, rotation: 0, vehicleType: 'walking', vehicleColor: 'white', skin: 'boy',
     lastSeen: Date.now(), lastDropAt: 0
   };
 
@@ -348,10 +355,10 @@ io.on('connection', (socket) => {
     const p = players[socket.id];
     if (!p || !p.playerId || !data) return;
     const type = String(data.type || '');
-    if (!PARKABLE_CARS.includes(type)) return;   // جت‌اسکی پارک نمی‌شه
+    if (!PARKABLE_CARS.includes(type)) return;   // جت‌اسکی و هلیکوپتر پارک نمی‌شن (برای بقیه دیده نمی‌شن)
     const x = Number(data.x), z = Number(data.z), rot = Number(data.rot);
     if (![x, z, rot].every(Number.isFinite)) return;
-    const car = { ownerId: p.playerId, type, x, z, rot };
+    const car = { ownerId: p.playerId, type, x, z, rot, color: cleanColor(data.color) };
     parkedCars[p.playerId] = car;
     socket.broadcast.emit('carParked', car);
   });
@@ -373,6 +380,7 @@ io.on('connection', (socket) => {
     p.z = Number(data.z) || 0;
     p.rotation = Number(data.rotation) || 0;
     p.vehicleType = String(data.vehicleType || 'walking');
+    p.vehicleColor = cleanColor(data.vehicleColor);
     p.skin = String(data.skin || 'boy');
     if (typeof data.name === 'string' && data.name.trim()) p.name = data.name.slice(0, 15);
     if (typeof data.hasBlueTick === 'boolean') p.hasBlueTick = data.hasBlueTick;
@@ -387,7 +395,7 @@ io.on('connection', (socket) => {
     socket.broadcast.emit('playerMoved', {
       id: socket.id, playerId: p.playerId, name: p.name, hasBlueTick: p.hasBlueTick,
       x: p.x, y: p.y, z: p.z, rotation: p.rotation,
-      vehicleType: p.vehicleType, skin: p.skin, goldName: !!p.goldName
+      vehicleType: p.vehicleType, vehicleColor: p.vehicleColor, skin: p.skin, goldName: !!p.goldName
     });
   });
 
