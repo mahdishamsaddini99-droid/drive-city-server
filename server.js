@@ -1,7 +1,7 @@
 // ======================================================
 // DRIVE CITY — سرور آنلاین (نسخه ۴)
 // اکانت‌ها ذخیره می‌شن، ماشین‌های پارک‌شده و آیتم‌های روی زمین برای همه دیده می‌شن
-// جدید: رنگ ماشین‌ها برای بقیه دیده می‌شه + هلیکوپتر فقط وقتی سواریش دیده می‌شه
+// جدید: رنگ ماشین‌ها برای بقیه دیده می‌شه + هلیکوپتر همیشه دیده می‌شه (حتی پارک‌شده)
 // ======================================================
 const express = require('express');
 const http = require('http');
@@ -16,9 +16,9 @@ const GOLD_PASSWORD = process.env.GOLD_PASSWORD || '5538';   // رمز پک طل
 const ITEM_LIFETIME_MS = 5 * 60 * 1000;   // آیتم روی زمین چند دقیقه بمونه
 const MAX_DROPPED_ITEMS = 300;
 const ITEM_TYPES = ['carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
-// ماشین‌هایی که پارک می‌شن و برای بقیه می‌مونن.
-// هلیکوپتر و جت‌اسکی عمداً توی لیست نیستن: فقط وقتی کسی سوارشونه برای بقیه دیده می‌شن.
-const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass'];
+// ماشین‌هایی که پارک می‌شن و برای بقیه می‌مونن (هلیکوپتر هم هست: همیشه دیده می‌شه، حتی بعد از پیاده شدن).
+// جت‌اسکی عمداً نیست و پارک نمی‌شه.
+const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'heli'];
 // رنگ‌های مجاز ماشین (باید با لیست رنگ‌های بازی یکی باشه)
 const CAR_COLOR_IDS = ['gold', 'white', 'black', 'red', 'pink', 'purple', 'blue', 'special'];
 const cleanColor = (c) => (CAR_COLOR_IDS.includes(String(c)) ? String(c) : 'white');
@@ -355,10 +355,12 @@ io.on('connection', (socket) => {
     const p = players[socket.id];
     if (!p || !p.playerId || !data) return;
     const type = String(data.type || '');
-    if (!PARKABLE_CARS.includes(type)) return;   // جت‌اسکی و هلیکوپتر پارک نمی‌شن (برای بقیه دیده نمی‌شن)
+    if (!PARKABLE_CARS.includes(type)) return;   // جت‌اسکی پارک نمی‌شه
     const x = Number(data.x), z = Number(data.z), rot = Number(data.rot);
     if (![x, z, rot].every(Number.isFinite)) return;
-    const car = { ownerId: p.playerId, type, x, z, rot, color: cleanColor(data.color) };
+    const yy = Number(data.y);
+    const y = Number.isFinite(yy) ? Math.max(0, Math.min(200, yy)) : 0;   // ارتفاع (برای هلیکوپتر روی سقف)
+    const car = { ownerId: p.playerId, type, x, y, z, rot, color: cleanColor(data.color) };
     parkedCars[p.playerId] = car;
     socket.broadcast.emit('carParked', car);
   });
