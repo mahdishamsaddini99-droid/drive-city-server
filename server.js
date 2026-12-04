@@ -31,6 +31,11 @@ const cleanSusp = (v) => {
   return Math.round(Math.max(SUSP_MIN, Math.min(SUSP_MAX, n)) * 100) / 100;
 };
 
+// ظرفیت کل هر وسیله (با راننده) — باید با SEAT_CAP توی بازی یکی باشه
+const SEAT_CAP = { minibus: 18, cb1300: 2, nissan: 2, gclass: 7, pars: 5, tesla: 5, challenger: 4, simple: 4, heli: 4, jetski: 2 };
+const seatCapOf = (t) => SEAT_CAP[t] || 4;
+const BOARD_DISTANCE = 12;
+
 const app = express();
 app.use(express.json());
 const server = http.createServer(app);
@@ -109,6 +114,44 @@ const players = {};            // socket.id -> اطلاعات بازیکن
 const playerIdToSocket = {};   // playerId -> socket.id
 const droppedItems = {};       // آیتم‌های روی زمین
 const parkedCars = {};         // playerId -> ماشین پارک‌شده
+const ridersByOwner = {};      // ownerId -> [playerId|null ...] (صندلی‌های مسافر)
+const riderOwner = {};         // passengerId -> ownerId
+
+function countRiders(ownerId) {
+  const list = ridersByOwner[ownerId];
+  return list ? list.filter(Boolean).length : 0;
+}
+// مسافرها رو دور راننده پیاده می‌کنه (وقتی راننده پیاده شد/ماشینشو عوض کرد/قطع شد)
+function ejectRiders(ownerId, pos) {
+  const list = ridersByOwner[ownerId];
+  if (!list) return;
+  let i = 0;
+  list.forEach((pid) => {
+    if (!pid) return;
+    delete riderOwner[pid];
+    const sid = playerIdToSocket[pid];
+    if (sid) {
+      const ang = i * (Math.PI / 3), r = 3 + Math.floor(i / 6) * 1.2;
+      io.to(sid).emit('rideEnded', { x: pos.x + Math.cos(ang) * r, y: Math.max(0, pos.y || 0), z: pos.z + Math.sin(ang) * r });
+    }
+    i++;
+  });
+  delete ridersByOwner[ownerId];
+}
+function removeRider(pid) {
+  const ownerId = riderOwner[pid];
+  if (!ownerId) return;
+  delete riderOwner[pid];
+  const list = ridersByOwner[ownerId];
+  if (list) {
+    const i = list.indexOf(pid);
+    if (i >= 0) list[i] = null;
+    if (!list.some(Boolean)) delete ridersByOwner[ownerId];
+  }
+  const osid = playerIdToSocket[ownerId];
+  const name = (playersDB[pid] && playersDB[pid].name) || 'بازیکن';
+  if (osid) io.to(osid).emit('passengerLeft', { name });
+}
 
 // ======================================================
 // اکانت
@@ -224,6 +267,10 @@ function isDriving(vehicleType) {
 function removePlayer(sid) {
   const p = players[sid];
   if (!p) return;
+  if (p.playerId) {
+    ejectRiders(p.playerId, { x: p.x, y: p.y, z: p.z });   // مسافرهاش پیاده می‌شن
+    removeRider(p.playerId);                                // خودش اگه مسافر بود
+  }
   if (p.playerId && playerIdToSocket[p.playerId] === sid) {
     delete playerIdToSocket[p.playerId];
     if (parkedCars[p.playerId]) {
@@ -305,7 +352,7 @@ io.on('connection', (socket) => {
   players[socket.id] = {
     id: socket.id, playerId: null, name: 'ناشناس', hasBlueTick: false,
     x: 0, y: 0, z: 0, rotation: 0, vehicleType: 'walking', vehicleColor: 'white',
-    suspF: 0, suspR: 0, skin: 'boy',
+    suspF: 0, suspR: 0, rideOwner: '', rideType: '', passengerCount: 0, skin: 'boy',
     lastSeen: Date.now(), lastDropAt: 0
   };
 
@@ -393,6 +440,7 @@ io.on('connection', (socket) => {
     p.y = Number(data.y) || 0;
     p.z = Number(data.z) || 0;
     p.rotation = Number(data.rotation) || 0;
+    const prevType = p.vehicleType;
     p.vehicleType = String(data.vehicleType || 'walking');
     p.vehicleColor = cleanColor(data.vehicleColor);
     p.suspF = cleanSusp(data.suspF);
@@ -401,6 +449,13 @@ io.on('connection', (socket) => {
     if (typeof data.name === 'string' && data.name.trim()) p.name = data.name.slice(0, 15);
     if (typeof data.hasBlueTick === 'boolean') p.hasBlueTick = data.hasBlueTick;
     p.lastSeen = Date.now();
+
+    // راننده پیاده شد یا وسیله‌شو عوض کرد: مسافرها پیاده می‌شن
+    if (prevType !== 'walking' && p.vehicleType !== prevType) ejectRiders(p.playerId, { x: p.x, y: p.y, z: p.z });
+    p.rideOwner = riderOwner[p.playerId] || '';
+    const ownerSid = p.rideOwner ? playerIdToSocket[p.rideOwner] : null;
+    p.rideType = (ownerSid && players[ownerSid]) ? players[ownerSid].vehicleType : '';
+    p.passengerCount = countRiders(p.playerId);
 
     // وقتی دوباره سوار ماشینش شد، ماشین پارک‌شده برداشته می‌شه
     if (isDriving(p.vehicleType) && parkedCars[p.playerId]) {
@@ -413,8 +468,40 @@ io.on('connection', (socket) => {
       x: p.x, y: p.y, z: p.z, rotation: p.rotation,
       vehicleType: p.vehicleType, vehicleColor: p.vehicleColor,
       suspF: p.suspF, suspR: p.suspR,
+      rideOwner: p.rideOwner, rideType: p.rideType, passengerCount: p.passengerCount,
       skin: p.skin, goldName: !!p.goldName
     });
+  });
+
+  // ---------- مسافر ماشین دیگران ----------
+  socket.on('boardCar', (data) => {
+    const p = players[socket.id];
+    if (!p || !p.playerId || !data) return;
+    const fail = (message) => socket.emit('boardResult', { success: false, message });
+    const ownerId = String(data.ownerId || '');
+    if (!ownerId || ownerId === p.playerId) return fail('❌ نامعتبر');
+    if (riderOwner[p.playerId]) return fail('❌ الان توی یه ماشین هستی');
+    if (p.vehicleType !== 'walking') return fail('❌ اول از وسیله‌ات پیاده شو');
+    const osid = playerIdToSocket[ownerId];
+    const owner = osid && players[osid];
+    if (!owner || owner.vehicleType === 'walking') return fail('❌ راننده‌ای توی این ماشین نیست');
+    if (Math.hypot(p.x - owner.x, p.z - owner.z) > BOARD_DISTANCE || Math.abs((p.y || 0) - (owner.y || 0)) > 6) return fail('❌ خیلی دوری');
+
+    const cap = seatCapOf(owner.vehicleType);
+    const seats = ridersByOwner[ownerId] || (ridersByOwner[ownerId] = []);
+    let seat = seats.indexOf(null);
+    if (seat === -1) seat = seats.length;
+    if (seat >= cap - 1) return fail('🚫 ظرفیت ماشین پر است');
+    seats[seat] = p.playerId;
+    riderOwner[p.playerId] = ownerId;
+
+    socket.emit('boardResult', { success: true, ownerId, type: owner.vehicleType, seat, cap });
+    io.to(osid).emit('passengerJoined', { name: p.name });
+  });
+
+  socket.on('leaveCar', () => {
+    const p = players[socket.id];
+    if (p && p.playerId) removeRider(p.playerId);
   });
 
   // ---------- انتقال سکه ----------
