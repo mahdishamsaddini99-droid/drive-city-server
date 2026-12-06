@@ -3,9 +3,9 @@
 // اکانت‌ها ذخیره می‌شن، ماشین‌های پارک‌شده و آیتم‌های روی زمین برای همه دیده می‌شن
 // جدید: پنل مالکیت (بن / سکه / تیک آبی) حذف شد.
 //  - بن دائمی شناسه‌های ثابت داخل خود سرور (PERMANENT_BANS)
-//  - تیک آبی فقط برای BLUE_TICK_ID — سرور برای بقیه همیشه false می‌کنه
-//  - سکه‌ی بی‌نهایت برای BLUE_TICK_ID
-//  - پنل طلایی فقط برای GOLD_PANEL_ID (قابل فعال/غیرفعال کردن توسط خودش)
+//  - تیک آبی فقط برای BLUE_TICK_IDS — سرور برای بقیه همیشه false می‌کنه
+//  - سکه‌ی بی‌نهایت فقط برای INFINITE_COINS_ID
+//  - پنل طلایی فقط برای GOLD_PANEL_IDS (قابل فعال/غیرفعال کردن توسط خودش)
 // ======================================================
 const express = require('express');
 const http = require('http');
@@ -18,13 +18,13 @@ const PORT = process.env.PORT || 3000;
 
 // ---------- شناسه‌های ثابت داخل سرور ----------
 const PERMANENT_BANS = ['76380858', '64687465'];   // بن همیشگی (با هر بار روشن شدن سرور هم برقراره)
-const BLUE_TICK_ID = '24710535';                   // تنها شناسه‌ای که تیک آبی داره
-const GOLD_PANEL_ID = '24710535';                  // تنها شناسه‌ای که پنل طلایی داره (اسم طلایی + جایزه‌ها)
+const BLUE_TICK_IDS = ['24710535', '66541675'];     // فقط این شناسه‌ها تیک آبی دارن
+const GOLD_PANEL_IDS = ['24710535', '66541675'];    // فقط این شناسه‌ها پنل طلایی دارن (اسم طلایی + جایزه‌ها)
 const INFINITE_COINS_ID = '24710535';              // تنها شناسه‌ای که سکه‌ش بی‌نهایته
 const INFINITE_COINS = 999999999999;               // مقدار «بی‌نهایت»
 const PERMANENT_BAN_REASON = 'نقض قوانین';
-const hasTickFor = (pid) => String(pid) === BLUE_TICK_ID;
-const hasGoldPanel = (pid) => String(pid) === GOLD_PANEL_ID;
+const hasTickFor = (pid) => BLUE_TICK_IDS.includes(String(pid));
+const hasGoldPanel = (pid) => GOLD_PANEL_IDS.includes(String(pid));
 const isInfiniteCoins = (pid) => String(pid) === INFINITE_COINS_ID;
 
 const ITEM_LIFETIME_MS = 5 * 60 * 1000;   // آیتم روی زمین چند دقیقه بمونه
@@ -181,7 +181,7 @@ function newPlayerId() {
   const used = new Set(Object.values(usersDB).map(u => u.playerId));
   let id;
   do { id = String(Math.floor(10000000 + Math.random() * 90000000)); }
-  while (used.has(id) || playersDB[id] || PERMANENT_BANS.includes(id) || id === BLUE_TICK_ID);
+  while (used.has(id) || playersDB[id] || PERMANENT_BANS.includes(id) || BLUE_TICK_IDS.includes(id) || GOLD_PANEL_IDS.includes(id));
   return id;
 }
 
@@ -216,7 +216,7 @@ function recordPlayer(playerId, name) {
   if (!playerId) return false;
   let created = false;
   const now = Date.now();
-  const tick = hasTickFor(playerId);   // تیک آبی فقط برای BLUE_TICK_ID
+  const tick = hasTickFor(playerId);   // تیک آبی فقط برای BLUE_TICK_IDS
   if (playersDB[playerId]) {
     playersDB[playerId].name = name;
     playersDB[playerId].hasBlueTick = tick;
@@ -727,10 +727,8 @@ setInterval(() => {
     if (!hasTickFor(pid)) playersDB[pid].hasBlueTick = false;   // تیک آبیِ بقیه حذف می‌شه
     if (!hasGoldPanel(pid)) delete playersDB[pid].goldName;     // پک طلایی قدیمیِ بقیه حذف می‌شه
   }
-  if (playersDB[BLUE_TICK_ID]) {
-    playersDB[BLUE_TICK_ID].hasBlueTick = true;
-    playersDB[BLUE_TICK_ID].coins = INFINITE_COINS;
-  }
+  for (const pid of BLUE_TICK_IDS) if (playersDB[pid]) playersDB[pid].hasBlueTick = true;
+  if (playersDB[INFINITE_COINS_ID]) playersDB[INFINITE_COINS_ID].coins = INFINITE_COINS;
 
   saveBans = makeSaver('bans', () => bans);
   savePlayersDB = makeSaver('players', () => playersDB);
@@ -738,7 +736,7 @@ setInterval(() => {
   saveUsers = makeSaver('users', () => usersDB);
   saveBans(); savePlayersDB(); saveJails(); saveUsers();   // اگه دیتای فایل بود، منتقل بشه
   console.log('📦 بازیکن‌ها:', Object.keys(playersDB).length, '| اکانت‌ها:', Object.keys(usersDB).length);
-  console.log('🚫 بن دائمی:', PERMANENT_BANS.join(', '), '| ✅ تیک آبی و سکه‌ی بی‌نهایت:', BLUE_TICK_ID);
+  console.log('🚫 بن دائمی:', PERMANENT_BANS.join(', '), '| ✅ تیک آبی:', BLUE_TICK_IDS.join(', '), '| ✨ پنل طلایی:', GOLD_PANEL_IDS.join(', '), '| ♾️ سکه:', INFINITE_COINS_ID);
   server.listen(PORT, '0.0.0.0', () => console.log('🚀 Drive City on port', PORT));
 })().catch(e => {
   console.error('❌ راه‌اندازی ناموفق (سرور عمداً بالا نمیاد تا دیتا پاک نشه):', e);
