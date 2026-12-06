@@ -1,8 +1,11 @@
 // ======================================================
-// DRIVE CITY — سرور آنلاین (نسخه ۵)
+// DRIVE CITY — سرور آنلاین (نسخه ۶)
 // اکانت‌ها ذخیره می‌شن، ماشین‌های پارک‌شده و آیتم‌های روی زمین برای همه دیده می‌شن
-// رنگ ماشین‌ها برای بقیه دیده می‌شه + هلیکوپتر همیشه دیده می‌شه (حتی پارک‌شده)
-// جدید: ارتفاع جلو/عقب ماشین (suspF / suspR) برای بقیه هم نمایش داده می‌شه
+// جدید: پنل مالکیت (بن / سکه / تیک آبی) حذف شد.
+//  - بن دائمی شناسه‌های ثابت داخل خود سرور (PERMANENT_BANS)
+//  - تیک آبی فقط برای BLUE_TICK_ID — سرور برای بقیه همیشه false می‌کنه
+//  - سکه‌ی بی‌نهایت برای BLUE_TICK_ID
+//  - پنل طلایی فقط برای GOLD_PANEL_ID (قابل فعال/غیرفعال کردن توسط خودش)
 // ======================================================
 const express = require('express');
 const http = require('http');
@@ -12,8 +15,18 @@ const path = require('path');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const OWNER_PASSWORD = process.env.OWNER_PASSWORD || '1791';
-const GOLD_PASSWORD = process.env.GOLD_PASSWORD || '5538';   // رمز پک طلایی
+
+// ---------- شناسه‌های ثابت داخل سرور ----------
+const PERMANENT_BANS = ['76380858', '64687465'];   // بن همیشگی (با هر بار روشن شدن سرور هم برقراره)
+const BLUE_TICK_ID = '24710535';                   // تنها شناسه‌ای که تیک آبی داره
+const GOLD_PANEL_ID = '24710535';                  // تنها شناسه‌ای که پنل طلایی داره (اسم طلایی + جایزه‌ها)
+const INFINITE_COINS_ID = '24710535';              // تنها شناسه‌ای که سکه‌ش بی‌نهایته
+const INFINITE_COINS = 999999999999;               // مقدار «بی‌نهایت»
+const PERMANENT_BAN_REASON = 'نقض قوانین';
+const hasTickFor = (pid) => String(pid) === BLUE_TICK_ID;
+const hasGoldPanel = (pid) => String(pid) === GOLD_PANEL_ID;
+const isInfiniteCoins = (pid) => String(pid) === INFINITE_COINS_ID;
+
 const ITEM_LIFETIME_MS = 5 * 60 * 1000;   // آیتم روی زمین چند دقیقه بمونه
 const MAX_DROPPED_ITEMS = 300;
 const ITEM_TYPES = ['carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
@@ -168,66 +181,57 @@ function newPlayerId() {
   const used = new Set(Object.values(usersDB).map(u => u.playerId));
   let id;
   do { id = String(Math.floor(10000000 + Math.random() * 90000000)); }
-  while (used.has(id) || playersDB[id]);
+  while (used.has(id) || playersDB[id] || PERMANENT_BANS.includes(id) || id === BLUE_TICK_ID);
   return id;
 }
 
 // ======================================================
-// بن
+// بن (بن‌های دائمی داخل کد سرور هستن و هیچ‌وقت برداشته نمی‌شن)
 // ======================================================
 function isBanned(playerId) {
   if (!playerId) return null;
-  const rec = bans[playerId];
+  const pid = String(playerId);
+  if (PERMANENT_BANS.includes(pid)) return { until: 0, reason: PERMANENT_BAN_REASON, bannedAt: 0, permanent: true };
+  const rec = bans[pid];
   if (!rec) return null;
   if (rec.until === 0) return rec;
   if (Date.now() < rec.until) return rec;
-  delete bans[playerId]; saveBans();
+  delete bans[pid]; saveBans();
   return null;
 }
 
-function banPlayer(playerId, untilMs, reason) {
-  bans[playerId] = { until: untilMs, reason: reason || 'نقض قوانین', bannedAt: Date.now() };
-  saveBans();
-  if (playersDB[playerId]) { playersDB[playerId].coins = 0; savePlayersDB(); }
-  const socketId = playerIdToSocket[playerId];
-  if (socketId) {
-    const sock = io.sockets.sockets.get(socketId);
-    if (sock) {
-      sock.emit('youAreBanned', { until: untilMs, reason: reason || 'نقض قوانین', resetCoins: true });
-      setTimeout(() => sock.disconnect(true), 4000);
-    }
+// اگه یکی از شناسه‌های بن‌شده الان آنلاینه، همون لحظه بیرون انداخته می‌شه
+function kickIfBanned(playerId) {
+  const ban = isBanned(playerId);
+  if (!ban) return;
+  const sid = playerIdToSocket[playerId];
+  const sock = sid && io.sockets.sockets.get(sid);
+  if (sock) {
+    sock.emit('youAreBanned', { until: ban.until, reason: ban.reason });
+    setTimeout(() => sock.disconnect(true), 4000);
   }
 }
 
-function unbanPlayer(playerId) {
-  const existed = !!bans[playerId];
-  if (existed) { delete bans[playerId]; saveBans(); }
-  const socketId = playerIdToSocket[playerId];
-  if (socketId) {
-    const sock = io.sockets.sockets.get(socketId);
-    if (sock) sock.emit('youAreUnbanned', { playerId });
-  }
-  return existed;
-}
-
-function recordPlayer(playerId, name, hasBlueTick) {
+function recordPlayer(playerId, name) {
   if (!playerId) return false;
   let created = false;
   const now = Date.now();
+  const tick = hasTickFor(playerId);   // تیک آبی فقط برای BLUE_TICK_ID
   if (playersDB[playerId]) {
     playersDB[playerId].name = name;
-    if (typeof hasBlueTick === 'boolean') playersDB[playerId].hasBlueTick = hasBlueTick;
+    playersDB[playerId].hasBlueTick = tick;
     playersDB[playerId].lastSeen = now;
   } else {
     created = true;
     playersDB[playerId] = {
       playerId, name,
-      hasBlueTick: !!hasBlueTick,
+      hasBlueTick: tick,
       coins: 0, diamonds: 0,
       inventory: { carrot: 0, cabbage: 0, onion: 0, egg: 0, gem: 0, shell: 0, necklace: 0 },
       firstSeen: now, lastSeen: now
     };
   }
+  if (isInfiniteCoins(playerId)) playersDB[playerId].coins = INFINITE_COINS;
   savePlayersDB();
   return created;
 }
@@ -250,14 +254,14 @@ function removeItem(id, pickerId, type) {
   return true;
 }
 
-let goldFails = [];
-function goldPwOk(pw) {
-  const now = Date.now();
-  goldFails = goldFails.filter(t => now - t < 60000);
-  if (goldFails.length >= 8) return false;
-  if (pw === GOLD_PASSWORD) return true;
-  goldFails.push(now);
-  return false;
+// وضعیت اسم طلایی: فقط وقتی پنل طلایی داره و فعالش کرده
+function goldActive(pid) {
+  if (!hasGoldPanel(pid)) return false;
+  const rec = playersDB[pid];
+  return !(rec && rec.goldEnabled === false);   // پیش‌فرض: فعال
+}
+function sendGoldStatus(socket, pid) {
+  socket.emit('goldStatus', { owned: hasGoldPanel(pid), enabled: goldActive(pid) });
 }
 
 function isDriving(vehicleType) {
@@ -283,7 +287,7 @@ function removePlayer(sid) {
 }
 
 // ثبت بازیکن روی سوکت (هم از لاگین، هم از setPlayerInfo)
-function registerPlayer(socket, playerId, name, hasBlueTick, sendState) {
+function registerPlayer(socket, playerId, name, sendState) {
   const p = players[socket.id];
   if (!p) return false;
 
@@ -298,18 +302,27 @@ function registerPlayer(socket, playerId, name, hasBlueTick, sendState) {
     delete playerIdToSocket[playerId];
   }
 
-  const created = recordPlayer(playerId, name, hasBlueTick);
+  const created = recordPlayer(playerId, name);
 
   const first = p.playerId !== playerId;
   p.playerId = playerId;
   p.name = name;
-  if (typeof hasBlueTick === 'boolean') p.hasBlueTick = hasBlueTick;
+  p.hasBlueTick = hasTickFor(playerId);   // هر چی کلاینت بگه مهم نیست
   playerIdToSocket[playerId] = socket.id;
 
   const pData = playersDB[playerId];
-  p.goldName = !!pData.goldName;
-  socket.emit('goldStatus', { gold: p.goldName });
-  if (sendState && !created) {   // بازیکن جدید: سکه‌ی خودش توی گوشیه، با صفر جایگزین نمی‌شه
+  p.goldName = goldActive(playerId);
+  sendGoldStatus(socket, playerId);
+  socket.emit('blueTickStatus', { blueTick: p.hasBlueTick });
+  if (isInfiniteCoins(playerId)) {
+    // سکه‌ی بی‌نهایت: همیشه مقدار سرور رو می‌فرسته
+    socket.emit('updateCoins', { coins: INFINITE_COINS });
+    if (sendState) {
+      socket.emit('updateDiamonds', { diamonds: pData.diamonds || 0 });
+      socket.emit('updateInventory', { inventory: pData.inventory });
+    }
+    p.syncLockUntil = Date.now() + 4000;
+  } else if (sendState && !created) {   // بازیکن جدید: سکه‌ی خودش توی گوشیه، با صفر جایگزین نمی‌شه
     socket.emit('updateCoins', { coins: pData.coins || 0 });
     socket.emit('updateDiamonds', { diamonds: pData.diamonds || 0 });
     socket.emit('updateInventory', { inventory: pData.inventory });
@@ -376,7 +389,7 @@ io.on('connection', (socket) => {
       saveUsers();
     }
     socket.emit('accountSuccess', { username, playerId: user.playerId });
-    registerPlayer(socket, user.playerId, username, undefined, false);
+    registerPlayer(socket, user.playerId, username, false);
   });
 
   socket.on('setPlayerInfo', (data) => {
@@ -384,13 +397,19 @@ io.on('connection', (socket) => {
     const playerId = String(data.id || '').slice(0, 16);
     const name = String(data.name || 'ناشناس').slice(0, 15);
     if (!playerId) return;
-    registerPlayer(socket, playerId, name, data.hasBlueTick, !data.keepLocal);
+    registerPlayer(socket, playerId, name, !data.keepLocal);
   });
 
   // ---------- سکه و الماس ----------
   socket.on('syncCoins', (data) => {
     const p = players[socket.id];
     if (!p || !p.playerId || !data) return;
+    if (isInfiniteCoins(p.playerId)) {
+      // هر خرجی که کلاینت کرده برگردونده می‌شه: سکه همیشه بی‌نهایته
+      if (playersDB[p.playerId]) playersDB[p.playerId].coins = INFINITE_COINS;
+      socket.emit('updateCoins', { coins: INFINITE_COINS });
+      return;
+    }
     if (Date.now() < (p.syncLockUntil || 0)) return;
     const newCoins = parseInt(data.coins);
     if (isNaN(newCoins) || newCoins < 0) return;
@@ -447,7 +466,7 @@ io.on('connection', (socket) => {
     p.suspR = cleanSusp(data.suspR);
     p.skin = String(data.skin || 'boy');
     if (typeof data.name === 'string' && data.name.trim()) p.name = data.name.slice(0, 15);
-    if (typeof data.hasBlueTick === 'boolean') p.hasBlueTick = data.hasBlueTick;
+    p.hasBlueTick = hasTickFor(p.playerId);   // تیک آبی رو سرور تعیین می‌کنه، نه کلاینت
     p.lastSeen = Date.now();
 
     // راننده پیاده شد یا وسیله‌شو عوض کرد: مسافرها پیاده می‌شن
@@ -521,8 +540,9 @@ io.on('connection', (socket) => {
     if (!targetSocketId) return socket.emit('transferResult', { success: false, message: 'گیرنده آنلاین نیست' });
 
     const senderName = senderP.name || data.fromName || 'بازیکن';
-    if (playersDB[fromId]) playersDB[fromId].coins = (playersDB[fromId].coins || 0) - amount;
-    if (playersDB[toId]) playersDB[toId].coins = (playersDB[toId].coins || 0) + amount;
+    // سکه‌ی بی‌نهایت کم و زیاد نمی‌شه
+    if (playersDB[fromId] && !isInfiniteCoins(fromId)) playersDB[fromId].coins = (playersDB[fromId].coins || 0) - amount;
+    if (playersDB[toId] && !isInfiniteCoins(toId)) playersDB[toId].coins = (playersDB[toId].coins || 0) + amount;
     savePlayersDB();
 
     io.to(targetSocketId).emit('receiveCoins', { fromId, fromName: senderName, toId, amount });
@@ -542,7 +562,7 @@ io.on('connection', (socket) => {
     pData.diamonds -= CHEST_COST;
     const coinsReward = Math.floor(Math.random() * 900) + 100;
     const diamondsReward = Math.floor(Math.random() * 90) + 10;
-    pData.coins = (pData.coins || 0) + coinsReward;
+    pData.coins = isInfiniteCoins(p.playerId) ? INFINITE_COINS : (pData.coins || 0) + coinsReward;
     pData.diamonds += diamondsReward;
     savePlayersDB();
 
@@ -607,7 +627,8 @@ io.on('connection', (socket) => {
     const name = String((p && p.name) || data.name || 'ناشناس').slice(0, 15);
     io.emit('chatMessage', {
       id: (p && p.playerId) || data.id || socket.id, name, text,
-      hasBlueTick: !!(p && p.hasBlueTick), goldName: !!(p && p.goldName), time: Date.now()
+      hasBlueTick: !!(p && p.playerId && hasTickFor(p.playerId)),
+      goldName: !!(p && p.goldName), time: Date.now()
     });
   });
 
@@ -622,7 +643,7 @@ io.on('connection', (socket) => {
       const jail = jailedPlayers[target.playerId];
       const isJailed = !!jail && (jail.until === 0 || Date.now() < jail.until);
       list.push({
-        playerId: target.playerId, name: target.name, hasBlueTick: target.hasBlueTick,
+        playerId: target.playerId, name: target.name, hasBlueTick: hasTickFor(target.playerId),
         isMe: target.playerId === p.playerId, jailed: isJailed
       });
     }
@@ -658,90 +679,17 @@ io.on('connection', (socket) => {
     }
   });
 
-  // ---------- پک طلایی (اسم طلایی) ----------
-  socket.on('adminGoldAuth', (data) => {
-    socket.emit('adminGoldAuthResult', { ok: !!data && goldPwOk(data.password) });
-  });
-
-  socket.on('adminSetGold', (data) => {
-    if (!data || !goldPwOk(data.password)) return socket.emit('adminGoldResult', { success: false, message: '❌ رمز اشتباه' });
-    const pid = String(data.targetId || '').trim();
-    if (!pid) return socket.emit('adminGoldResult', { success: false, message: '❌ شناسه خالی' });
-    const rec = playersDB[pid];
-    if (!rec) return socket.emit('adminGoldResult', { success: false, message: '❌ بازیکنی با این شناسه پیدا نشد' });
-
-    const gold = !!data.gold;
-    rec.goldName = gold;
+  // ---------- پنل طلایی: روشن/خاموش کردن (فقط صاحب پنل) ----------
+  socket.on('setGoldEnabled', (data) => {
+    const p = players[socket.id];
+    if (!p || !p.playerId || !data) return;
+    if (!hasGoldPanel(p.playerId)) return;   // بقیه هیچ‌وقت نمی‌تونن
+    const rec = playersDB[p.playerId];
+    if (!rec) return;
+    rec.goldEnabled = !!data.enabled;
     savePlayersDB();
-
-    const sid = playerIdToSocket[pid];
-    if (sid && players[sid]) {
-      players[sid].goldName = gold;
-      io.to(sid).emit('goldChanged', { playerId: pid, gold });
-    }
-    socket.emit('adminGoldResult', {
-      success: true, gold,
-      message: gold ? `✅ اسم «${rec.name}» طلایی شد` : `✅ پک طلایی «${rec.name}» برداشته شد`
-    });
-  });
-
-  // ---------- ادمین ----------
-  socket.on('adminBan', (data) => {
-    if (!data) return;
-    const { password, targetId, durationMinutes, reason } = data;
-    if (password !== OWNER_PASSWORD) return socket.emit('adminBanResult', { success: false, message: '❌ رمز مالک اشتباه' });
-    const pid = String(targetId || '').trim();
-    if (!pid) return socket.emit('adminBanResult', { success: false, message: '❌ شناسه خالی' });
-    const minutes = Number(durationMinutes);
-    if (isNaN(minutes) || minutes < 0) return socket.emit('adminBanResult', { success: false, message: '❌ مدت نامعتبر' });
-
-    const until = minutes === 0 ? 0 : Date.now() + minutes * 60 * 1000;
-    banPlayer(pid, until, reason || 'نقض قوانین');
-    socket.emit('adminBanResult', {
-      success: true,
-      message: minutes === 0 ? `✅ ${pid} برای همیشه بن شد` : `✅ ${pid} برای ${minutes} دقیقه بن شد`,
-      targetId: pid, until, wasOnline: !!playerIdToSocket[pid]
-    });
-  });
-
-  socket.on('adminUnban', (data) => {
-    if (!data) return;
-    const { password, targetId } = data;
-    if (password !== OWNER_PASSWORD) return socket.emit('adminUnbanResult', { success: false, message: '❌ رمز مالک اشتباه' });
-    const pid = String(targetId || '').trim();
-    if (!pid) return socket.emit('adminUnbanResult', { success: false, message: '❌ شناسه خالی' });
-    const existed = unbanPlayer(pid);
-    socket.emit('adminUnbanResult', {
-      success: true, message: existed ? `✅ بن ${pid} برداشته شد` : `⚠️ ${pid} اصلاً بن نبود`, targetId: pid
-    });
-  });
-
-  socket.on('adminGetBans', (data) => {
-    if (!data || data.password !== OWNER_PASSWORD) return socket.emit('adminBansList', { success: false, list: [] });
-    const now = Date.now();
-    const list = Object.keys(bans).map(pid => {
-      const b = bans[pid];
-      return {
-        playerId: pid, until: b.until,
-        remainingMs: b.until === 0 ? -1 : Math.max(0, b.until - now),
-        reason: b.reason, bannedAt: b.bannedAt, online: !!playerIdToSocket[pid]
-      };
-    });
-    socket.emit('adminBansList', { success: true, list });
-  });
-
-  socket.on('adminGetAllPlayers', (data) => {
-    if (!data || data.password !== OWNER_PASSWORD) return socket.emit('adminAllPlayersList', { success: false, list: [] });
-    const list = Object.keys(playersDB).map(pid => {
-      const p = playersDB[pid];
-      return {
-        playerId: pid, name: p.name, hasBlueTick: !!p.hasBlueTick,
-        coins: p.coins || 0, firstSeen: p.firstSeen, lastSeen: p.lastSeen,
-        online: !!playerIdToSocket[pid]
-      };
-    });
-    list.sort((a, b) => (a.online !== b.online) ? (a.online ? -1 : 1) : (b.lastSeen - a.lastSeen));
-    socket.emit('adminAllPlayersList', { success: true, list });
+    p.goldName = goldActive(p.playerId);
+    sendGoldStatus(socket, p.playerId);
   });
 
   socket.on('disconnect', () => removePlayer(socket.id));
@@ -770,12 +718,27 @@ setInterval(() => {
   playersDB = await loadBlob('players', {});
   jailedPlayers = await loadBlob('jail', {});
   usersDB = await loadBlob('users', {});
+
+  // ---- اعمال شناسه‌های ثابت داخل سرور (با هر بار روشن شدن) ----
+  for (const pid of PERMANENT_BANS) {
+    bans[pid] = { until: 0, reason: PERMANENT_BAN_REASON, bannedAt: (bans[pid] && bans[pid].bannedAt) || Date.now() };
+  }
+  for (const pid in playersDB) {
+    if (!hasTickFor(pid)) playersDB[pid].hasBlueTick = false;   // تیک آبیِ بقیه حذف می‌شه
+    if (!hasGoldPanel(pid)) delete playersDB[pid].goldName;     // پک طلایی قدیمیِ بقیه حذف می‌شه
+  }
+  if (playersDB[BLUE_TICK_ID]) {
+    playersDB[BLUE_TICK_ID].hasBlueTick = true;
+    playersDB[BLUE_TICK_ID].coins = INFINITE_COINS;
+  }
+
   saveBans = makeSaver('bans', () => bans);
   savePlayersDB = makeSaver('players', () => playersDB);
   saveJails = makeSaver('jail', () => jailedPlayers);
   saveUsers = makeSaver('users', () => usersDB);
   saveBans(); savePlayersDB(); saveJails(); saveUsers();   // اگه دیتای فایل بود، منتقل بشه
   console.log('📦 بازیکن‌ها:', Object.keys(playersDB).length, '| اکانت‌ها:', Object.keys(usersDB).length);
+  console.log('🚫 بن دائمی:', PERMANENT_BANS.join(', '), '| ✅ تیک آبی و سکه‌ی بی‌نهایت:', BLUE_TICK_ID);
   server.listen(PORT, '0.0.0.0', () => console.log('🚀 Drive City on port', PORT));
 })().catch(e => {
   console.error('❌ راه‌اندازی ناموفق (سرور عمداً بالا نمیاد تا دیتا پاک نشه):', e);
