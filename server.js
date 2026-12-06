@@ -28,8 +28,9 @@ const hasGoldPanel = (pid) => GOLD_PANEL_IDS.includes(String(pid));
 const isInfiniteCoins = (pid) => String(pid) === INFINITE_COINS_ID;
 
 const ITEM_LIFETIME_MS = 5 * 60 * 1000;   // آیتم روی زمین چند دقیقه بمونه
-const MAX_DROPPED_ITEMS = 300;
-const ITEM_TYPES = ['carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
+const MAX_DROPPED_ITEMS = 1000;
+const MAX_DROP_PER_CALL = 100;
+const ITEM_TYPES = ['pizza', 'carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
 // ماشین‌هایی که پارک می‌شن و برای بقیه می‌مونن (هلیکوپتر هم هست: همیشه دیده می‌شه، حتی بعد از پیاده شدن).
 // جت‌اسکی عمداً نیست و پارک نمی‌شه.
 const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'heli'];
@@ -582,22 +583,27 @@ io.on('connection', (socket) => {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
 
     const now = Date.now();
-    if (now - p.lastDropAt < 300) return;
+    if (now - p.lastDropAt < 100) return;
     p.lastDropAt = now;
+
+    // تعداد آیتم: همون تعداد که بازیکن انداخته (نه فقط یکی)
+    const count = Math.max(1, Math.min(MAX_DROP_PER_CALL, Math.floor(Number(data.count)) || 1));
 
     // موجودی سرور فقط برای آمار، جلوی انداختن رو نمی‌گیره (موجودی توی بازی نگه‌داری می‌شه)
     const inv = playersDB[p.playerId] && playersDB[p.playerId].inventory;
-    if (inv && inv[itemType] > 0) { inv[itemType]--; savePlayersDB(); }
+    if (inv && inv[itemType] > 0) { inv[itemType] = Math.max(0, inv[itemType] - count); savePlayersDB(); }
 
-    const ids = Object.keys(droppedItems);
-    if (ids.length >= MAX_DROPPED_ITEMS) removeItem(ids[0]);
-
-    const id = 'item_' + now + '_' + crypto.randomBytes(3).toString('hex');
-    const item = { id, type: itemType, x, z, dropperId: p.playerId, createdAt: now };
-    droppedItems[id] = item;
-    io.emit('itemDropped', item);
-
-    setTimeout(() => removeItem(id), ITEM_LIFETIME_MS);
+    for (let i = 0; i < count; i++) {
+      const ids = Object.keys(droppedItems);
+      if (ids.length >= MAX_DROPPED_ITEMS) removeItem(ids[0]);
+      const id = 'item_' + now + '_' + i + '_' + crypto.randomBytes(3).toString('hex');
+      const jx = count === 1 ? 0 : (Math.random() - 0.5) * 1.5;
+      const jz = count === 1 ? 0 : (Math.random() - 0.5) * 1.5;
+      const item = { id, type: itemType, x: x + jx, z: z + jz, dropperId: p.playerId, createdAt: now };
+      droppedItems[id] = item;
+      io.emit('itemDropped', item);
+      setTimeout(() => removeItem(id), ITEM_LIFETIME_MS);
+    }
   });
 
   socket.on('pickupItem', (data) => {
