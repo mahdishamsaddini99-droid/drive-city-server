@@ -290,7 +290,7 @@ function removePlayer(sid) {
 // ======================================================
 // تابلوی ثروتمندترین‌ها (۱۰ نفر برتر از نظر سکه)
 // ======================================================
-function computeLeaderboard() {
+function computeRanking() {
   const arr = [];
   for (const pid in playersDB) {
     if (isBanned(pid)) continue;
@@ -301,12 +301,23 @@ function computeLeaderboard() {
     arr.push({ playerId: pid, name: r.name || 'ناشناس', coins, inf });
   }
   arr.sort((a, b) => b.coins - a.coins);
-  return arr.slice(0, 10).map((e, i) => Object.assign({ rank: i + 1 }, e));
+  return arr;
 }
-let leaderboardCache = [];
+// برای هر بازیکن: ۱۰ نفر برتر + رتبه‌ی خودش
+function sendLeaderboardTo(socket, ranking) {
+  const top = ranking.slice(0, 10).map((e, i) => Object.assign({ rank: i + 1 }, e));
+  const p = players[socket.id];
+  let me = null;
+  if (p && p.playerId) {
+    const idx = ranking.findIndex(e => e.playerId === p.playerId);
+    if (idx >= 0) me = { playerId: p.playerId, rank: idx + 1, coins: ranking[idx].coins, inf: ranking[idx].inf };
+    else me = { playerId: p.playerId, rank: 0, coins: (playersDB[p.playerId] && playersDB[p.playerId].coins) || 0, inf: false };
+  }
+  socket.emit('leaderboard', { list: top, total: ranking.length, me });
+}
 setInterval(() => {
-  leaderboardCache = computeLeaderboard();
-  io.emit('leaderboard', { list: leaderboardCache });
+  const ranking = computeRanking();
+  io.sockets.sockets.forEach((sock) => sendLeaderboardTo(sock, ranking));
 }, 20000);
 
 // ثبت بازیکن روی سوکت (هم از لاگین، هم از setPlayerInfo)
@@ -360,8 +371,7 @@ function registerPlayer(socket, playerId, name, sendState) {
   socket.emit('currentPlayers', currentPlayers);
   socket.emit('parkedCars', Object.values(parkedCars));
   socket.emit('currentItems', Object.values(droppedItems));
-  leaderboardCache = computeLeaderboard();
-  socket.emit('leaderboard', { list: leaderboardCache });
+  sendLeaderboardTo(socket, computeRanking());
 
   if (first) {
     socket.broadcast.emit('newPlayer', socket.id);
@@ -390,7 +400,7 @@ io.on('connection', (socket) => {
   players[socket.id] = {
     id: socket.id, playerId: null, name: 'ناشناس', hasBlueTick: false,
     x: 0, y: 0, z: 0, rotation: 0, vehicleType: 'walking', vehicleColor: 'white',
-    suspF: 0, suspR: 0, rideOwner: '', rideType: '', passengerCount: 0, skin: 'boy',
+    suspF: 0, suspR: 0, rideOwner: '', rideType: '', passengerCount: 0, skin: 'boy', signal: '',
     lastSeen: Date.now(), lastDropAt: 0
   };
 
@@ -490,6 +500,7 @@ io.on('connection', (socket) => {
     p.suspF = cleanSusp(data.suspF);
     p.suspR = cleanSusp(data.suspR);
     p.skin = String(data.skin || 'boy');
+    p.signal = ['L', 'R', 'H'].includes(data.signal) ? data.signal : '';   // راهنما: چپ / راست / فلاشر
     if (typeof data.name === 'string' && data.name.trim()) p.name = data.name.slice(0, 15);
     p.hasBlueTick = hasTickFor(p.playerId);   // تیک آبی رو سرور تعیین می‌کنه، نه کلاینت
     p.lastSeen = Date.now();
@@ -513,7 +524,7 @@ io.on('connection', (socket) => {
       vehicleType: p.vehicleType, vehicleColor: p.vehicleColor,
       suspF: p.suspF, suspR: p.suspR,
       rideOwner: p.rideOwner, rideType: p.rideType, passengerCount: p.passengerCount,
-      skin: p.skin, goldName: !!p.goldName
+      skin: p.skin, signal: p.signal, goldName: !!p.goldName
     });
   });
 
