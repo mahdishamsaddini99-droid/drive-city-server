@@ -33,7 +33,7 @@ const MAX_DROP_PER_CALL = 100;
 const ITEM_TYPES = ['pizza', 'carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
 // ماشین‌هایی که پارک می‌شن و برای بقیه می‌مونن (هلیکوپتر هم هست: همیشه دیده می‌شه، حتی بعد از پیاده شدن).
 // جت‌اسکی عمداً نیست و پارک نمی‌شه.
-const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'heli'];
+const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'foodvan', 'heli'];
 // رنگ‌های مجاز ماشین (باید با لیست رنگ‌های بازی یکی باشه)
 const CAR_COLOR_IDS = ['gold', 'white', 'black', 'red', 'pink', 'purple', 'blue', 'special'];
 const cleanColor = (c) => (CAR_COLOR_IDS.includes(String(c)) ? String(c) : 'white');
@@ -46,7 +46,7 @@ const cleanSusp = (v) => {
 };
 
 // ظرفیت کل هر وسیله (با راننده) — باید با SEAT_CAP توی بازی یکی باشه
-const SEAT_CAP = { minibus: 18, cb1300: 2, nissan: 2, gclass: 7, pars: 5, tesla: 5, challenger: 4, simple: 4, heli: 4, jetski: 2 };
+const SEAT_CAP = { minibus: 18, foodvan: 6, cb1300: 2, nissan: 2, gclass: 7, pars: 5, tesla: 5, challenger: 4, simple: 4, heli: 4, jetski: 2 };
 const seatCapOf = (t) => SEAT_CAP[t] || 4;
 const BOARD_DISTANCE = 12;
 
@@ -287,6 +287,28 @@ function removePlayer(sid) {
   io.emit('playerDisconnected', sid);
 }
 
+// ======================================================
+// تابلوی ثروتمندترین‌ها (۱۰ نفر برتر از نظر سکه)
+// ======================================================
+function computeLeaderboard() {
+  const arr = [];
+  for (const pid in playersDB) {
+    if (isBanned(pid)) continue;
+    const r = playersDB[pid];
+    const inf = isInfiniteCoins(pid);
+    const coins = inf ? INFINITE_COINS : (r.coins || 0);
+    if (coins <= 0) continue;
+    arr.push({ playerId: pid, name: r.name || 'ناشناس', coins, inf });
+  }
+  arr.sort((a, b) => b.coins - a.coins);
+  return arr.slice(0, 10).map((e, i) => Object.assign({ rank: i + 1 }, e));
+}
+let leaderboardCache = [];
+setInterval(() => {
+  leaderboardCache = computeLeaderboard();
+  io.emit('leaderboard', { list: leaderboardCache });
+}, 20000);
+
 // ثبت بازیکن روی سوکت (هم از لاگین، هم از setPlayerInfo)
 function registerPlayer(socket, playerId, name, sendState) {
   const p = players[socket.id];
@@ -338,6 +360,8 @@ function registerPlayer(socket, playerId, name, sendState) {
   socket.emit('currentPlayers', currentPlayers);
   socket.emit('parkedCars', Object.values(parkedCars));
   socket.emit('currentItems', Object.values(droppedItems));
+  leaderboardCache = computeLeaderboard();
+  socket.emit('leaderboard', { list: leaderboardCache });
 
   if (first) {
     socket.broadcast.emit('newPlayer', socket.id);
