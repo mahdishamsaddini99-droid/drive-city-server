@@ -27,6 +27,28 @@ const hasTickFor = (pid) => BLUE_TICK_IDS.includes(String(pid));
 const hasGoldPanel = (pid) => GOLD_PANEL_IDS.includes(String(pid));
 const isInfiniteCoins = (pid) => String(pid) === INFINITE_COINS_ID;
 
+// ---------- نسخه‌ی بازی ----------
+// فعلاً هیچ نسخه‌ای مسدود نمی‌شه. برای مسدود کردن بقیه‌ی نسخه‌ها ENFORCE_VERSION رو true کن.
+const ALLOWED_VERSION = '1.1.1';
+const ENFORCE_VERSION = false;
+
+// ---------- کدهای هدیه (جایزه: الماس) ----------
+const GIFT_CODES = {
+  "انلاین": 1000,
+  "4829163750": 100, "7391846250": 100, "1582749306": 100,
+  "483729165048372": 1000, "927465183027465": 1000,
+  "48372619504837261": 2000,
+  "استودیو زامبی": 1000, "انتشار بازی": 1000, "CLAN_ADRENALIX": 1000,
+  "LM_ROMEO": 1000,
+  "بروزرسانی": 1000,
+  "اپدیت": 1000,
+  "256895653568": 10000,
+  "5656565656999": 10000,
+  "919461946846429454": 10000,
+  "65692222233333": 10000,
+  "معدن": 1000
+};
+
 const ITEM_LIFETIME_MS = 5 * 60 * 1000;   // آیتم روی زمین چند دقیقه بمونه
 const MAX_DROPPED_ITEMS = 1000;
 const MAX_DROP_PER_CALL = 100;
@@ -397,6 +419,14 @@ app.get('/checkBan/:playerId', (req, res) => {
 // Socket.IO
 // ======================================================
 io.on('connection', (socket) => {
+  // ---- چک نسخه (فعلاً فقط ثبت می‌شه؛ مسدودسازی با ENFORCE_VERSION) ----
+  const clientVersion = String((socket.handshake.auth && socket.handshake.auth.version) || '');
+  socket.gameVersion = clientVersion;
+  if (ENFORCE_VERSION && clientVersion !== ALLOWED_VERSION) {
+    socket.emit('versionBlocked', { allowed: ALLOWED_VERSION });
+    setTimeout(() => socket.disconnect(true), 1500);
+    return;
+  }
   players[socket.id] = {
     id: socket.id, playerId: null, name: 'ناشناس', hasBlueTick: false,
     x: 0, y: 0, z: 0, rotation: 0, vehicleType: 'walking', vehicleColor: 'white',
@@ -458,6 +488,30 @@ io.on('connection', (socket) => {
     const newDiamonds = parseInt(data.diamonds);
     if (isNaN(newDiamonds) || newDiamonds < 0) return;
     if (playersDB[p.playerId]) { playersDB[p.playerId].diamonds = newDiamonds; savePlayersDB(); }
+  });
+
+  // ---------- کد هدیه ----------
+  socket.on('redeemGift', (data) => {
+    const p = players[socket.id];
+    if (!p || !p.playerId || !data) return;
+    const now = Date.now();
+    if (now - (p.lastGiftAt || 0) < 1000) return;   // جلوگیری از اسپم
+    p.lastGiftAt = now;
+    const code = String(data.code || '').trim().slice(0, 64);
+    const fail = (message) => socket.emit('giftResult', { success: false, message });
+    if (!code) return fail('⚠️ کد را وارد کن');
+    const rec = playersDB[p.playerId];
+    if (!rec) return fail('❌ خطا، دوباره وارد شو');
+    // کدهایی که قبلاً توی گوشی همین بازیکن استفاده شدن به لیست سرور اضافه می‌شن
+    rec.usedGifts = Array.isArray(rec.usedGifts) ? rec.usedGifts : [];
+    if (Array.isArray(data.used)) {
+      data.used.slice(0, 200).forEach(c => { c = String(c); if (Object.prototype.hasOwnProperty.call(GIFT_CODES, c) && !rec.usedGifts.includes(c)) rec.usedGifts.push(c); });
+    }
+    if (!Object.prototype.hasOwnProperty.call(GIFT_CODES, code)) { savePlayersDB(); return fail('❌ کد نامعتبر است'); }
+    if (rec.usedGifts.includes(code)) { savePlayersDB(); return fail('❌ این کد قبلاً استفاده شده'); }
+    rec.usedGifts.push(code);
+    savePlayersDB();
+    socket.emit('giftResult', { success: true, reward: GIFT_CODES[code], code });
   });
 
   // ---------- ماشین پارک‌شده ----------
