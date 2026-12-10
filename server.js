@@ -4,7 +4,7 @@
 // جدید: پنل مالکیت (بن / سکه / تیک آبی) حذف شد.
 //  - بن دائمی شناسه‌های ثابت داخل خود سرور (PERMANENT_BANS)
 //  - تیک آبی فقط برای BLUE_TICK_IDS — سرور برای بقیه همیشه false می‌کنه
-//  - سکه‌ی بی‌نهایت فقط برای INFINITE_COINS_ID
+//  - سکه‌ی بی‌نهایت فقط برای INFINITE_COINS_IDS
 //  - پنل طلایی فقط برای GOLD_PANEL_IDS (قابل فعال/غیرفعال کردن توسط خودش)
 // ======================================================
 const express = require('express');
@@ -18,14 +18,14 @@ const PORT = process.env.PORT || 3000;
 
 // ---------- شناسه‌های ثابت داخل سرور ----------
 const PERMANENT_BANS = ['76380858', '64687465'];   // بن همیشگی (با هر بار روشن شدن سرور هم برقراره)
-const BLUE_TICK_IDS = ['24710535', '66541675'];     // فقط این شناسه‌ها تیک آبی دارن
-const GOLD_PANEL_IDS = ['24710535', '66541675'];    // فقط این شناسه‌ها پنل طلایی دارن (اسم طلایی + جایزه‌ها)
-const INFINITE_COINS_ID = '24710535';              // تنها شناسه‌ای که سکه‌ش بی‌نهایته
+const BLUE_TICK_IDS = ['24710535', '66541675', '86523564'];     // فقط این شناسه‌ها تیک آبی دارن
+const GOLD_PANEL_IDS = ['24710535', '66541675', '86523564'];    // فقط این شناسه‌ها پنل طلایی دارن (اسم طلایی + جایزه‌ها)
+const INFINITE_COINS_IDS = ['24710535', '86523564'];   // شناسه‌هایی که سکه‌شون بی‌نهایته
 const INFINITE_COINS = 999999999999;               // مقدار «بی‌نهایت»
 const PERMANENT_BAN_REASON = 'نقض قوانین';
 const hasTickFor = (pid) => BLUE_TICK_IDS.includes(String(pid));
 const hasGoldPanel = (pid) => GOLD_PANEL_IDS.includes(String(pid));
-const isInfiniteCoins = (pid) => String(pid) === INFINITE_COINS_ID;
+const isInfiniteCoins = (pid) => INFINITE_COINS_IDS.includes(String(pid));
 
 // ---------- نسخه‌ی بازی ----------
 // فعلاً هیچ نسخه‌ای مسدود نمی‌شه. برای مسدود کردن بقیه‌ی نسخه‌ها ENFORCE_VERSION رو true کن.
@@ -55,7 +55,7 @@ const MAX_DROP_PER_CALL = 100;
 const ITEM_TYPES = ['pizza', 'carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
 // ماشین‌هایی که پارک می‌شن و برای بقیه می‌مونن (هلیکوپتر هم هست: همیشه دیده می‌شه، حتی بعد از پیاده شدن).
 // جت‌اسکی عمداً نیست و پارک نمی‌شه.
-const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'foodvan', 'heli'];
+const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'foodvan', 'monster', 'heli'];
 // رنگ‌های مجاز ماشین (باید با لیست رنگ‌های بازی یکی باشه)
 const CAR_COLOR_IDS = ['gold', 'white', 'black', 'red', 'pink', 'purple', 'blue', 'special'];
 const cleanColor = (c) => (CAR_COLOR_IDS.includes(String(c)) ? String(c) : 'white');
@@ -68,7 +68,7 @@ const cleanSusp = (v) => {
 };
 
 // ظرفیت کل هر وسیله (با راننده) — باید با SEAT_CAP توی بازی یکی باشه
-const SEAT_CAP = { minibus: 18, foodvan: 6, cb1300: 2, nissan: 2, gclass: 7, pars: 5, tesla: 5, challenger: 4, simple: 4, heli: 4, jetski: 2 };
+const SEAT_CAP = { minibus: 18, foodvan: 6, monster: 4, cb1300: 2, nissan: 2, gclass: 7, pars: 5, tesla: 5, challenger: 4, simple: 4, heli: 4, jetski: 2 };
 const seatCapOf = (t) => SEAT_CAP[t] || 4;
 const BOARD_DISTANCE = 12;
 
@@ -774,6 +774,11 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('getGoldStatus', () => {
+    const p = players[socket.id];
+    if (p && p.playerId) { p.goldName = goldActive(p.playerId); sendGoldStatus(socket, p.playerId); }
+  });
+
   // ---------- پنل طلایی: روشن/خاموش کردن (فقط صاحب پنل) ----------
   socket.on('setGoldEnabled', (data) => {
     const p = players[socket.id];
@@ -823,7 +828,7 @@ setInterval(() => {
     if (!hasGoldPanel(pid)) delete playersDB[pid].goldName;     // پک طلایی قدیمیِ بقیه حذف می‌شه
   }
   for (const pid of BLUE_TICK_IDS) if (playersDB[pid]) playersDB[pid].hasBlueTick = true;
-  if (playersDB[INFINITE_COINS_ID]) playersDB[INFINITE_COINS_ID].coins = INFINITE_COINS;
+  for (const pid of INFINITE_COINS_IDS) if (playersDB[pid]) playersDB[pid].coins = INFINITE_COINS;
 
   saveBans = makeSaver('bans', () => bans);
   savePlayersDB = makeSaver('players', () => playersDB);
@@ -831,7 +836,7 @@ setInterval(() => {
   saveUsers = makeSaver('users', () => usersDB);
   saveBans(); savePlayersDB(); saveJails(); saveUsers();   // اگه دیتای فایل بود، منتقل بشه
   console.log('📦 بازیکن‌ها:', Object.keys(playersDB).length, '| اکانت‌ها:', Object.keys(usersDB).length);
-  console.log('🚫 بن دائمی:', PERMANENT_BANS.join(', '), '| ✅ تیک آبی:', BLUE_TICK_IDS.join(', '), '| ✨ پنل طلایی:', GOLD_PANEL_IDS.join(', '), '| ♾️ سکه:', INFINITE_COINS_ID);
+  console.log('🚫 بن دائمی:', PERMANENT_BANS.join(', '), '| ✅ تیک آبی:', BLUE_TICK_IDS.join(', '), '| ✨ پنل طلایی:', GOLD_PANEL_IDS.join(', '), '| ♾️ سکه:', INFINITE_COINS_IDS.join(', '));
   server.listen(PORT, '0.0.0.0', () => console.log('🚀 Drive City on port', PORT));
 })().catch(e => {
   console.error('❌ راه‌اندازی ناموفق (سرور عمداً بالا نمیاد تا دیتا پاک نشه):', e);
