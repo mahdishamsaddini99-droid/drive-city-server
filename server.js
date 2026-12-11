@@ -57,7 +57,7 @@ const GIFT_CODES = {
 // هر سرور بازیکن‌ها، چت، آیتم‌های روی زمین و ماشین‌های پارک‌شده‌ی جدا داره.
 const SERVERS = [
   { id: 'main',  name: 'سرور اصلی',  capacity: 30 },
-  { id: 'artin', name: 'سرور آرتین', capacity: 30 }
+  { id: 'artin', name: 'سرور اصلی۲', capacity: 30 }
 ];
 const findServer = (id) => SERVERS.find(s => s.id === String(id)) || null;
 const roomOf = (p) => 'srv:' + ((p && p.server) || SERVERS[0].id);
