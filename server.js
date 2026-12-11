@@ -24,7 +24,10 @@ const INFINITE_COINS_IDS = ['24710535', '86523564'];   // شناسه‌هایی 
 const INFINITE_COINS = 999999999999;               // مقدار «بی‌نهایت»
 const PERMANENT_BAN_REASON = 'نقض قوانین';
 const hasTickFor = (pid) => BLUE_TICK_IDS.includes(String(pid));
-const hasGoldPanel = (pid) => GOLD_PANEL_IDS.includes(String(pid));
+// پنل طلایی فقط برای GOLD_PANEL_IDS و فقط تا ۳۰ دی ۱۴۰۵ ساعت ۱۲ ظهر (به وقت تهران).
+// بعد از اون زمان هیچ‌کس پنل طلایی نداره. برای عوض کردن زمان همین عدد رو تغییر بده.
+const GOLD_END_AT = Date.UTC(2027, 0, 20, 8, 30, 0);   // ۳۰ دی ۱۴۰۵، 12:00 ایران = 08:30 UTC
+const hasGoldPanel = (pid) => Date.now() < GOLD_END_AT && GOLD_PANEL_IDS.includes(String(pid));
 const isInfiniteCoins = (pid) => INFINITE_COINS_IDS.includes(String(pid));
 
 // ---------- نسخه‌ی بازی ----------
@@ -48,6 +51,16 @@ const GIFT_CODES = {
   "65692222233333": 10000,
   "معدن": 1000
 };
+
+// ---------- لیست سرورها ----------
+// برای اضافه کردن سرور جدید فقط یک خط به این لیست اضافه کن (بدون آپدیت بازی).
+// هر سرور بازیکن‌ها، چت، آیتم‌های روی زمین و ماشین‌های پارک‌شده‌ی جدا داره.
+const SERVERS = [
+  { id: 'main',  name: 'سرور اصلی',  capacity: 30 },
+  { id: 'artin', name: 'سرور آرتین', capacity: 30 }
+];
+const findServer = (id) => SERVERS.find(s => s.id === String(id)) || null;
+const roomOf = (p) => 'srv:' + ((p && p.server) || SERVERS[0].id);
 
 const ITEM_LIFETIME_MS = 5 * 60 * 1000;   // آیتم روی زمین چند دقیقه بمونه
 const MAX_DROPPED_ITEMS = 1000;
@@ -148,10 +161,20 @@ let saveBans = () => {}, savePlayersDB = () => {}, saveJails = () => {}, saveUse
 // ======================================================
 const players = {};            // socket.id -> اطلاعات بازیکن
 const playerIdToSocket = {};   // playerId -> socket.id
-const droppedItems = {};       // آیتم‌های روی زمین
+const droppedItems = {};
+const droppedItemRooms = {};       // آیتم‌های روی زمین
 const parkedCars = {};         // playerId -> ماشین پارک‌شده
 const ridersByOwner = {};      // ownerId -> [playerId|null ...] (صندلی‌های مسافر)
 const riderOwner = {};         // passengerId -> ownerId
+
+function serverOnline(id, exceptSid) {
+  let n = 0;
+  for (const sid in players) if (sid !== exceptSid && players[sid].server === id) n++;
+  return n;
+}
+function serversInfo() {
+  return SERVERS.map(s => ({ id: s.id, name: s.name, capacity: s.capacity, online: serverOnline(s.id) }));
+}
 
 function countRiders(ownerId) {
   const list = ridersByOwner[ownerId];
@@ -272,8 +295,11 @@ setInterval(() => {
 // ======================================================
 function removeItem(id, pickerId, type) {
   if (!droppedItems[id]) return false;
+  const rmTmp = 'srv:' + (droppedItems[id].server || SERVERS[0].id);
+  droppedItemRooms[id] = rmTmp;
   delete droppedItems[id];
-  io.emit('itemPickedUp', { id, pickerId, type });
+  const rm = droppedItemRooms[id]; delete droppedItemRooms[id];
+  io.to(rm || 'srv:' + SERVERS[0].id).emit('itemPickedUp', { id, pickerId, type });
   return true;
 }
 
@@ -302,11 +328,11 @@ function removePlayer(sid) {
     delete playerIdToSocket[p.playerId];
     if (parkedCars[p.playerId]) {
       delete parkedCars[p.playerId];
-      io.emit('carUnparked', { ownerId: p.playerId });
+      io.to(roomOf(p)).emit('carUnparked', { ownerId: p.playerId });
     }
   }
   delete players[sid];
-  io.emit('playerDisconnected', sid);
+  io.to(roomOf(p)).emit('playerDisconnected', sid);
 }
 
 // ======================================================
@@ -343,7 +369,7 @@ setInterval(() => {
 }, 20000);
 
 // ثبت بازیکن روی سوکت (هم از لاگین، هم از setPlayerInfo)
-function registerPlayer(socket, playerId, name, sendState) {
+function registerPlayer(socket, playerId, name, sendState, serverId) {
   const p = players[socket.id];
   if (!p) return false;
 
@@ -357,6 +383,24 @@ function registerPlayer(socket, playerId, name, sendState) {
   if (playerIdToSocket[playerId] && playerIdToSocket[playerId] !== socket.id) {
     delete playerIdToSocket[playerId];
   }
+
+  // ---- انتخاب سرور (ظرفیت + اتاق جدا) ----
+  const srv = findServer(serverId) || findServer(p.server) || SERVERS[0];
+  if (p.server !== srv.id) {
+    if (serverOnline(srv.id, socket.id) >= srv.capacity) {
+      socket.emit('serverFull', { server: srv.id, name: srv.name });
+      return false;
+    }
+    if (p.server) {   // از سرور قبلی خارج می‌شه
+      const oldRoom = roomOf(p);
+      socket.leave(oldRoom);
+      io.to(oldRoom).emit('playerDisconnected', socket.id);
+      if (parkedCars[playerId] && parkedCars[playerId].server === p.server) { delete parkedCars[playerId]; io.to(oldRoom).emit('carUnparked', { ownerId: playerId }); }
+    }
+    p.server = srv.id;
+    socket.join('srv:' + srv.id);
+  }
+  socket.emit('serverJoined', { id: srv.id, name: srv.name });
 
   const created = recordPlayer(playerId, name);
 
@@ -388,16 +432,16 @@ function registerPlayer(socket, playerId, name, sendState) {
   // بازیکن‌های فعلی (رنگ و ارتفاع ماشین‌شون هم توی p هست و همراه می‌ره)
   const currentPlayers = {};
   for (const id in players) {
-    if (id !== socket.id && players[id].playerId) currentPlayers[id] = players[id];
+    if (id !== socket.id && players[id].playerId && players[id].server === p.server) currentPlayers[id] = players[id];
   }
   socket.emit('currentPlayers', currentPlayers);
-  socket.emit('parkedCars', Object.values(parkedCars));
-  socket.emit('currentItems', Object.values(droppedItems));
+  socket.emit('parkedCars', Object.values(parkedCars).filter(c => c.server === p.server));
+  socket.emit('currentItems', Object.values(droppedItems).filter(it => it.server === p.server));
   sendLeaderboardTo(socket, computeRanking());
 
   if (first) {
-    socket.broadcast.emit('newPlayer', socket.id);
-    socket.broadcast.emit('systemMessage', name + ' وارد بازی شد');
+    socket.to(roomOf(p)).emit('newPlayer', socket.id);
+    socket.to(roomOf(p)).emit('systemMessage', name + ' وارد بازی شد');
   }
   return true;
 }
@@ -405,6 +449,7 @@ function registerPlayer(socket, playerId, name, sendState) {
 // ======================================================
 // HTTP
 // ======================================================
+app.get('/servers', (req, res) => res.json({ list: serversInfo() }));
 app.get('/', (req, res) => res.send('Drive City server is running ✅'));
 
 app.get('/checkBan/:playerId', (req, res) => {
@@ -430,9 +475,12 @@ io.on('connection', (socket) => {
   players[socket.id] = {
     id: socket.id, playerId: null, name: 'ناشناس', hasBlueTick: false,
     x: 0, y: 0, z: 0, rotation: 0, vehicleType: 'walking', vehicleColor: 'white',
-    suspF: 0, suspR: 0, rideOwner: '', rideType: '', passengerCount: 0, skin: 'boy', signal: '',
+    suspF: 0, suspR: 0, rideOwner: '', rideType: '', passengerCount: 0, skin: 'boy', signal: '', server: null,
     lastSeen: Date.now(), lastDropAt: 0
   };
+
+  // ---------- لیست سرورها ----------
+  socket.on('getServers', () => socket.emit('serversList', { list: serversInfo() }));
 
   // ---------- اکانت ----------
   socket.on('accountLogin', (data) => {
@@ -454,7 +502,7 @@ io.on('connection', (socket) => {
       saveUsers();
     }
     socket.emit('accountSuccess', { username, playerId: user.playerId });
-    registerPlayer(socket, user.playerId, username, false);
+    registerPlayer(socket, user.playerId, username, false, data.server);
   });
 
   socket.on('setPlayerInfo', (data) => {
@@ -462,7 +510,7 @@ io.on('connection', (socket) => {
     const playerId = String(data.id || '').slice(0, 16);
     const name = String(data.name || 'ناشناس').slice(0, 15);
     if (!playerId) return;
-    registerPlayer(socket, playerId, name, !data.keepLocal);
+    registerPlayer(socket, playerId, name, !data.keepLocal, data.server);
   });
 
   // ---------- سکه و الماس ----------
@@ -525,11 +573,11 @@ io.on('connection', (socket) => {
     const yy = Number(data.y);
     const y = Number.isFinite(yy) ? Math.max(0, Math.min(200, yy)) : 0;   // ارتفاع (برای هلیکوپتر روی سقف)
     const car = {
-      ownerId: p.playerId, type, x, y, z, rot, color: cleanColor(data.color),
+      ownerId: p.playerId, server: p.server, type, x, y, z, rot, color: cleanColor(data.color),
       suspF: cleanSusp(data.suspF), suspR: cleanSusp(data.suspR)   // ارتفاع جلو/عقب
     };
     parkedCars[p.playerId] = car;
-    socket.broadcast.emit('carParked', car);
+    socket.to(roomOf(p)).emit('carParked', car);
   });
 
   // ---------- حرکت ----------
@@ -569,10 +617,10 @@ io.on('connection', (socket) => {
     // وقتی دوباره سوار ماشینش شد، ماشین پارک‌شده برداشته می‌شه
     if (isDriving(p.vehicleType) && parkedCars[p.playerId]) {
       delete parkedCars[p.playerId];
-      socket.broadcast.emit('carUnparked', { ownerId: p.playerId });
+      socket.to(roomOf(p)).emit('carUnparked', { ownerId: p.playerId });
     }
 
-    socket.broadcast.emit('playerMoved', {
+    socket.to(roomOf(p)).emit('playerMoved', {
       id: socket.id, playerId: p.playerId, name: p.name, hasBlueTick: p.hasBlueTick,
       x: p.x, y: p.y, z: p.z, rotation: p.rotation,
       vehicleType: p.vehicleType, vehicleColor: p.vehicleColor,
@@ -593,7 +641,7 @@ io.on('connection', (socket) => {
     if (p.vehicleType !== 'walking') return fail('❌ اول از وسیله‌ات پیاده شو');
     const osid = playerIdToSocket[ownerId];
     const owner = osid && players[osid];
-    if (!owner || owner.vehicleType === 'walking') return fail('❌ راننده‌ای توی این ماشین نیست');
+    if (!owner || owner.server !== p.server || owner.vehicleType === 'walking') return fail('❌ راننده‌ای توی این ماشین نیست');
     if (Math.hypot(p.x - owner.x, p.z - owner.z) > BOARD_DISTANCE || Math.abs((p.y || 0) - (owner.y || 0)) > 6) return fail('❌ خیلی دوری');
 
     const cap = seatCapOf(owner.vehicleType);
@@ -627,7 +675,7 @@ io.on('connection', (socket) => {
     if (!senderP || senderP.playerId !== fromId) return socket.emit('transferResult', { success: false, message: 'شناسه فرستنده ناهمخوان' });
 
     const targetSocketId = playerIdToSocket[toId];
-    if (!targetSocketId) return socket.emit('transferResult', { success: false, message: 'گیرنده آنلاین نیست' });
+    if (!targetSocketId || !players[targetSocketId] || players[targetSocketId].server !== senderP.server) return socket.emit('transferResult', { success: false, message: 'گیرنده آنلاین نیست' });
 
     const senderName = senderP.name || data.fromName || 'بازیکن';
     // سکه‌ی بی‌نهایت کم و زیاد نمی‌شه
@@ -688,9 +736,9 @@ io.on('connection', (socket) => {
       const id = 'item_' + now + '_' + i + '_' + crypto.randomBytes(3).toString('hex');
       const jx = count === 1 ? 0 : (Math.random() - 0.5) * 1.5;
       const jz = count === 1 ? 0 : (Math.random() - 0.5) * 1.5;
-      const item = { id, type: itemType, x: x + jx, z: z + jz, dropperId: p.playerId, createdAt: now };
+      const item = { id, type: itemType, x: x + jx, z: z + jz, dropperId: p.playerId, createdAt: now, server: p.server };
       droppedItems[id] = item;
-      io.emit('itemDropped', item);
+      io.to(roomOf(p)).emit('itemDropped', item);
       setTimeout(() => removeItem(id), ITEM_LIFETIME_MS);
     }
   });
@@ -699,7 +747,7 @@ io.on('connection', (socket) => {
     const p = players[socket.id];
     if (!p || !p.playerId || !data) return;
     const item = droppedItems[data.id];
-    if (!item) return;
+    if (!item || item.server !== p.server) return;
     if (Math.hypot(p.x - item.x, p.z - item.z) > 10) return;   // باید نزدیکش باشی
 
     removeItem(item.id, p.playerId, item.type);
@@ -720,7 +768,7 @@ io.on('connection', (socket) => {
     if (!text) return;
     const p = players[socket.id];
     const name = String((p && p.name) || data.name || 'ناشناس').slice(0, 15);
-    io.emit('chatMessage', {
+    io.to(roomOf(p)).emit('chatMessage', {
       id: (p && p.playerId) || data.id || socket.id, name, text,
       hasBlueTick: !!(p && p.playerId && hasTickFor(p.playerId)),
       goldName: !!(p && p.goldName), time: Date.now()
@@ -734,7 +782,7 @@ io.on('connection', (socket) => {
     const list = [];
     for (const sid in players) {
       const target = players[sid];
-      if (!target.playerId) continue;
+      if (!target.playerId || target.server !== p.server) continue;
       const jail = jailedPlayers[target.playerId];
       const isJailed = !!jail && (jail.until === 0 || Date.now() < jail.until);
       list.push({
@@ -800,6 +848,18 @@ setInterval(() => {
   const now = Date.now();
   for (const id in players) {
     if (now - players[id].lastSeen > 120000) removePlayer(id);
+  }
+  // وقتی پنل طلایی همگانی تموم شد، وضعیت همه به‌روز می‌شه
+  for (const sid in players) {
+    const pl = players[sid];
+    if (!pl.playerId) continue;
+    const active = goldActive(pl.playerId);
+    const owned = hasGoldPanel(pl.playerId);
+    if (active !== !!pl.goldName || owned !== pl.goldOwned) {
+      pl.goldName = active; pl.goldOwned = owned;
+      const sock = io.sockets.sockets.get(sid);
+      if (sock) sendGoldStatus(sock, pl.playerId);
+    }
   }
   let jailChanged = false;
   for (const pid in jailedPlayers) {
