@@ -57,7 +57,7 @@ const GIFT_CODES = {
 // هر سرور بازیکن‌ها، چت، آیتم‌های روی زمین و ماشین‌های پارک‌شده‌ی جدا داره.
 const SERVERS = [
   { id: 'main',  name: 'سرور اصلی',  capacity: 30 },
-  { id: 'artin', name: 'سرور اصلی۲', capacity: 30 }
+  { id: 'artin', name: 'سرور آرتین', capacity: 30 }
 ];
 const findServer = (id) => SERVERS.find(s => s.id === String(id)) || null;
 const roomOf = (p) => 'srv:' + ((p && p.server) || SERVERS[0].id);
@@ -68,7 +68,7 @@ const MAX_DROP_PER_CALL = 100;
 const ITEM_TYPES = ['pizza', 'carrot', 'cabbage', 'onion', 'egg', 'gem', 'shell', 'necklace'];
 // ماشین‌هایی که پارک می‌شن و برای بقیه می‌مونن (هلیکوپتر هم هست: همیشه دیده می‌شه، حتی بعد از پیاده شدن).
 // جت‌اسکی عمداً نیست و پارک نمی‌شه.
-const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'foodvan', 'monster', 'heli'];
+const PARKABLE_CARS = ['simple', 'tesla', 'challenger', 'cb1300', 'minibus', 'pars', 'gclass', 'foodvan', 'monster', 'honda125', 'heli'];
 // رنگ‌های مجاز ماشین (باید با لیست رنگ‌های بازی یکی باشه)
 const CAR_COLOR_IDS = ['gold', 'white', 'black', 'red', 'pink', 'purple', 'blue', 'special'];
 const cleanColor = (c) => (CAR_COLOR_IDS.includes(String(c)) ? String(c) : 'white');
@@ -81,7 +81,7 @@ const cleanSusp = (v) => {
 };
 
 // ظرفیت کل هر وسیله (با راننده) — باید با SEAT_CAP توی بازی یکی باشه
-const SEAT_CAP = { minibus: 18, foodvan: 6, monster: 4, cb1300: 2, nissan: 2, gclass: 7, pars: 5, tesla: 5, challenger: 4, simple: 4, heli: 4, jetski: 2 };
+const SEAT_CAP = { minibus: 18, foodvan: 6, monster: 4, honda125: 2, cb1300: 2, nissan: 2, gclass: 7, pars: 5, tesla: 5, challenger: 4, simple: 4, heli: 4, jetski: 2 };
 const seatCapOf = (t) => SEAT_CAP[t] || 4;
 const BOARD_DISTANCE = 12;
 
@@ -475,7 +475,7 @@ io.on('connection', (socket) => {
   players[socket.id] = {
     id: socket.id, playerId: null, name: 'ناشناس', hasBlueTick: false,
     x: 0, y: 0, z: 0, rotation: 0, vehicleType: 'walking', vehicleColor: 'white',
-    suspF: 0, suspR: 0, rideOwner: '', rideType: '', passengerCount: 0, skin: 'boy', signal: '', server: null,
+    suspF: 0, suspR: 0, rideOwner: '', rideType: '', passengerCount: 0, skin: 'boy', signal: '', phone: '', server: null,
     lastSeen: Date.now(), lastDropAt: 0
   };
 
@@ -602,7 +602,8 @@ io.on('connection', (socket) => {
     p.suspF = cleanSusp(data.suspF);
     p.suspR = cleanSusp(data.suspR);
     p.skin = String(data.skin || 'boy');
-    p.signal = ['L', 'R', 'H'].includes(data.signal) ? data.signal : '';   // راهنما: چپ / راست / فلاشر
+    p.signal = ['L', 'R', 'H'].includes(data.signal) ? data.signal : '';
+    p.phone = /^(iphone|samsung):(orange|green|blue|white|black)$/.test(String(data.phone || '')) ? String(data.phone) : '';   // گوشی توی دست   // راهنما: چپ / راست / فلاشر
     if (typeof data.name === 'string' && data.name.trim()) p.name = data.name.slice(0, 15);
     p.hasBlueTick = hasTickFor(p.playerId);   // تیک آبی رو سرور تعیین می‌کنه، نه کلاینت
     p.lastSeen = Date.now();
@@ -626,7 +627,7 @@ io.on('connection', (socket) => {
       vehicleType: p.vehicleType, vehicleColor: p.vehicleColor,
       suspF: p.suspF, suspR: p.suspR,
       rideOwner: p.rideOwner, rideType: p.rideType, passengerCount: p.passengerCount,
-      skin: p.skin, signal: p.signal, goldName: !!p.goldName
+      skin: p.skin, signal: p.signal, phone: p.phone, goldName: !!p.goldName
     });
   });
 
