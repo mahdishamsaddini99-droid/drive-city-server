@@ -56,7 +56,7 @@ const GIFT_CODES = {
 const SERVERS = [
   { id: 'main', name: 'سرور اصلی', capacity: 30 },
   { id: 'artin', name: 'سرور آرتین', capacity: 30 },
-  { id: 'yalda', name: 'سرور یلدا', capacity: 30 }
+
 ];
 
 const findServer = id =>
