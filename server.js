@@ -1,6 +1,5 @@
-
 // ======================================================
-// DRIVE CITY — سرور آنلاین نسخه ۶
+// DRIVE CITY — سرور آنلاین نسخه ۶ (اصلاح‌شده: ماشین‌های پارک‌شده)
 // ذخیره‌سازی فقط با فایل JSON — بدون MongoDB
 // ======================================================
 const express = require('express');
@@ -52,7 +51,7 @@ const GIFT_CODES = {
   "919461946846429454": 10000,
   "65692222233333": 10000,
   "معدن": 1000
-    "100": 1000,
+  "100": 1000,
 };
 
 // ---------- لیست سرورها ----------
@@ -76,11 +75,19 @@ const ITEM_TYPES = [
   'egg', 'gem', 'shell', 'necklace'
 ];
 
+// ✅ لیست کامل ماشین‌های بازی (p405 / lamborghini / sorenplus / nissan اضافه شدن)
 const PARKABLE_CARS = [
   'simple', 'tesla', 'challenger', 'cb1300',
-  'minibus', 'pars', 'gclass', 'foodvan',
+  'minibus', 'pars', 'p405', 'lamborghini',
+  'sorenplus', 'nissan', 'gclass', 'foodvan',
   'monster', 'honda125', 'heli'
 ];
+
+// ✅ هر نوع ماشینی که اسمش حروف/عدد باشه قبوله، تا با اضافه شدن ماشین جدید
+// دوباره ماشین پارک‌شده برای بقیه غیب نشه. جت‌اسکی رو خود بازی پارک می‌کنه.
+const isValidCarType = (t) =>
+  PARKABLE_CARS.includes(t) ||
+  (/^[a-z0-9_]{1,24}$/i.test(t) && t !== 'jetski' && t !== 'walking');
 
 const CAR_COLOR_IDS = [
   'gold', 'white', 'black', 'red',
@@ -108,6 +115,9 @@ const SEAT_CAP = {
   honda125: 2,
   cb1300: 2,
   nissan: 2,
+  lamborghini: 2,
+  p405: 5,
+  sorenplus: 5,
   gclass: 7,
   pars: 5,
   tesla: 5,
@@ -1110,7 +1120,8 @@ io.on('connection', (socket) => {
 
     const type = String(data.type || '');
 
-    if (!PARKABLE_CARS.includes(type)) return;
+    // ✅ اصلاح‌شده: همه‌ی ماشین‌های بازی (و ماشین‌های جدید) قبول می‌شن
+    if (!isValidCarType(type)) return;
 
     const x = Number(data.x);
     const z = Number(data.z);
