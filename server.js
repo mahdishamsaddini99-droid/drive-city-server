@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 
-const PERMANENT_BANS = ['76380858', '64687465'];
+const PERMANENT_BANS = ['76380858', '64687465', '82414032'];
 const BLUE_TICK_IDS = ['24710535', '66541675', '86523564'];
 const GOLD_PANEL_IDS = ['24710535', '66541675', '86523564'];
 const INFINITE_COINS_IDS = ['24710535', '86523564'];
