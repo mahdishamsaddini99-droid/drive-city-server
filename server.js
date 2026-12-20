@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 
-const PERMANENT_BANS = ['76380858', '64687465', '82414032', '52838103'];
+const PERMANENT_BANS = ['76380858', '64687465'];
 const BLUE_TICK_IDS = ['24710535', '66541675', '86523564'];
 const GOLD_PANEL_IDS = ['24710535', '66541675', '86523564'];
 const INFINITE_COINS_IDS = ['24710535', '86523564'];
@@ -41,7 +41,7 @@ const MAX_DROPPED_ITEMS = 1000, MAX_DROP_PER_CALL = 100;
 const ITEM_TYPES = ['pizza','carrot','cabbage','onion','egg','gem','shell','necklace'];
 const PARKABLE_CARS = [
   'simple','tesla','challenger','cb1300','minibus','pars','p405',
-  'p207','bmwm4','lamborghini','sorenplus','nissan','gclass',
+  'p207','bmwm4','ferrari','landcruiser','cruiser18','bugatti','maybach','locano','lamborghini','sorenplus','nissan','gclass',
   'foodvan','monster','honda125','heli'
 ];
 const isValidCarType = t => PARKABLE_CARS.includes(t) ||
@@ -54,7 +54,7 @@ const cleanSusp = v => {
 };
 const SEAT_CAP = {
   minibus:18, foodvan:6, monster:4, honda125:2, cb1300:2, nissan:2,
-  lamborghini:4, p405:5, p207:5, bmwm4:4, sorenplus:5, gclass:7,
+  ferrari:2, landcruiser:4, cruiser18:4, bugatti:2, maybach:4, locano:4, lamborghini:4, p405:5, p207:5, bmwm4:4, sorenplus:5, gclass:7,
   pars:5, tesla:5, challenger:4, simple:4, heli:4, jetski:2
 };
 const seatCapOf = t => SEAT_CAP[t] || 4;
@@ -100,6 +100,14 @@ process.on('SIGINT',()=>flushAll().finally(()=>process.exit(0)));
 let bans={},playersDB={},jailedPlayers={},usersDB={};
 let saveBans=()=>{},savePlayersDB=()=>{},saveJails=()=>{},saveUsers=()=>{};
 const players={},playerIdToSocket={},droppedItems={},parkedCars={},ridersByOwner={},riderOwner={};
+
+// Every chest has one global cooldown, shared by all rooms and awarded by the server.
+const WORLD_CHESTS={jail:{x:-80,y:1.66,z:-31.75},mountain:{x:80.5,y:34.89,z:-96},lake:{x:200,y:.17,z:40},phone:{x:383,y:.05,z:40}};
+const CHEST_COOLDOWN_MS=15*60*1000,CHEST_REWARD=3000;
+let worldChestUntil={};
+function chestState(){return {serverNow:Date.now(),until:{...worldChestUntil}};}
+function persistChestState(){const file=path.join(DATA_DIR,'worldChests.json'),tmp=file+'.tmp';fs.writeFileSync(tmp,JSON.stringify(worldChestUntil),'utf8');fs.renameSync(tmp,file);}
+
 function serverOnline(id,exceptSid){let n=0;for(const sid in players)if(sid!==exceptSid&&players[sid].server===id)n++;return n;}
 function serversInfo(){return SERVERS.map(s=>({id:s.id,name:s.name,capacity:s.capacity,online:serverOnline(s.id)}));}
 function countRiders(ownerId){const list=ridersByOwner[ownerId];return list?list.filter(Boolean).length:0;}
@@ -236,6 +244,19 @@ io.on('connection',socket=>{
     if(rec.usedGifts.includes(code)){savePlayersDB();return fail('❌ این کد قبلاً استفاده شده');}
     rec.usedGifts.push(code);savePlayersDB();socket.emit('giftResult',{success:true,reward:GIFT_CODES[code],code});
   });
+  socket.on('getWorldChests',()=>socket.emit('worldChestState',chestState()));
+  socket.on('openWorldChest',data=>{
+    const p=players[socket.id],id=String(data&&data.id||''),loc=Object.prototype.hasOwnProperty.call(WORLD_CHESTS,id)?WORLD_CHESTS[id]:null;
+    if(!p||!p.playerId||!p.server||!loc||!playersDB[p.playerId]||isBanned(p.playerId)){socket.emit('worldChestResult',{ok:false,reason:'unavailable'});return;}
+    if(Math.hypot(p.x-loc.x,p.z-loc.z)>8||Math.abs((p.y||0)-loc.y)>7){socket.emit('worldChestResult',{ok:false,reason:'distance'});return;}
+    const now=Date.now();if((worldChestUntil[id]||0)>now){socket.emit('worldChestState',chestState());socket.emit('worldChestResult',{ok:false,reason:'cooldown'});return;}
+    // No await between check and reservation: simultaneous requests have one winner.
+    worldChestUntil[id]=now+CHEST_COOLDOWN_MS;
+    try{persistChestState();}catch(err){delete worldChestUntil[id];console.error('Chest persistence failed',err);socket.emit('worldChestResult',{ok:false,reason:'unavailable'});return;}
+    const rec=playersDB[p.playerId];rec.coins=isInfiniteCoins(p.playerId)?INFINITE_COINS:Math.max(0,Number(rec.coins)||0)+CHEST_REWARD;savePlayersDB();p.syncLockUntil=now+1500;
+    socket.emit('updateCoins',{coins:rec.coins});socket.emit('worldChestResult',{ok:true,id,reward:CHEST_REWARD});
+    io.emit('worldChestOpened',{id,...chestState()});
+  });
   socket.on('parkCar',data=>{
     const p=players[socket.id];if(!p||!p.playerId||!data)return;const type=String(data.type||'');if(!isValidCarType(type))return;
     const x=Number(data.x),z=Number(data.z),rot=Number(data.rot);if(![x,z,rot].every(Number.isFinite))return;
@@ -331,7 +352,7 @@ setInterval(()=>{
   let changed=false;for(const pid in jailedPlayers)if(jailedPlayers[pid].until!==0&&now>=jailedPlayers[pid].until){delete jailedPlayers[pid];changed=true;const sid=playerIdToSocket[pid];if(sid)io.to(sid).emit('youAreFreed');}if(changed)saveJails();
 },30000);
 (async()=>{
-  await initStorage();bans=await loadBlob('bans',{});playersDB=await loadBlob('players',{});jailedPlayers=await loadBlob('jail',{});usersDB=await loadBlob('users',{});
+  await initStorage();bans=await loadBlob('bans',{});playersDB=await loadBlob('players',{});jailedPlayers=await loadBlob('jail',{});usersDB=await loadBlob('users',{});worldChestUntil=await loadBlob('worldChests',{});
   for(const pid of PERMANENT_BANS)bans[pid]={until:0,reason:PERMANENT_BAN_REASON,bannedAt:(bans[pid]&&bans[pid].bannedAt)||Date.now()};
   for(const pid in playersDB){if(!hasTickFor(pid))playersDB[pid].hasBlueTick=false;if(!hasGoldPanel(pid))delete playersDB[pid].goldName;}
   for(const pid of BLUE_TICK_IDS)if(playersDB[pid])playersDB[pid].hasBlueTick=true;
