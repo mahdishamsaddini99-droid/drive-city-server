@@ -20,7 +20,16 @@ const hasGoldPanel = pid => Date.now() < GOLD_END_AT && GOLD_PANEL_IDS.includes(
 const isInfiniteCoins = pid => INFINITE_COINS_IDS.includes(String(pid));
 const ALLOWED_VERSION = '1.1.1';
 const ENFORCE_VERSION = false;
-const GIFT_CODES = {};
+const GIFT_CODES = {
+  'انلاین': 1000, '4829163750': 100, '7391846250': 100,
+  '1582749306': 100, '483729165048372': 1000,
+  '927465183027465': 1000, '48372619504837261': 2000,
+  'استودیو زامبی': 1000, 'انتشار بازی': 1000,
+  'CLAN_ADRENALIX': 1000, 'LM_ROMEO': 1000,
+  'بروزرسانی': 1000, 'اپدیت': 1000, '256895653568': 10000,
+  '5656565656999': 10000, '919461946846429454': 10000,
+  '65692222233333': 10000, 'معدن': 1000, '100': 1000
+};
 const SERVERS = [
   { id: 'main', name: 'سرور اصلی', capacity: 30 },
   { id: 'artin', name: 'سرور آرتین', capacity: 30 }
