@@ -20,13 +20,10 @@ const hasGoldPanel = pid => Date.now() < GOLD_END_AT && GOLD_PANEL_IDS.includes(
 const isInfiniteCoins = pid => INFINITE_COINS_IDS.includes(String(pid));
 const ALLOWED_VERSION = '1.1.1';
 const ENFORCE_VERSION = false;
-const GIFT_CODES = {
-  'یلدا': 2000
-};
+const GIFT_CODES = {};
 const SERVERS = [
   { id: 'main', name: 'سرور اصلی', capacity: 30 },
-  { id: 'artin', name: 'سرور آرتین', capacity: 30 },
-  { id: 'yalda', name: 'سرور شب یلدا', capacity: 30 }
+  { id: 'artin', name: 'سرور آرتین', capacity: 30 }
 ];
 const findServer = id => SERVERS.find(s => s.id === String(id)) || null;
 const roomOf = p => 'srv:' + ((p && p.server) || SERVERS[0].id);
