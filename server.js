@@ -52,6 +52,8 @@ const cleanSusp = v => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.round(Math.max(-0.3, Math.min(1.2, n))*100)/100 : 0;
 };
+// رینگ، اسپویلر، رنگ چراغ و رنگ شیشه
+const cleanTune = v => /^[a-z0-9_-]{1,24}$/i.test(String(v)) ? String(v) : 'original';
 const SEAT_CAP = {
   minibus:18, foodvan:6, monster:4, honda125:2, cb1300:2, nissan:2,
   ferrari:2, landcruiser:4, cruiser18:4, bugatti:2, maybach:4, locano:4, lamborghini:4, p405:5, p207:5, bmwm4:4, sorenplus:5, gclass:7,
@@ -203,6 +205,13 @@ io.on('connection',socket=>{
   const clientVersion=String((socket.handshake.auth&&socket.handshake.auth.version)||'');socket.gameVersion=clientVersion;
   if(ENFORCE_VERSION&&clientVersion!==ALLOWED_VERSION){socket.emit('versionBlocked',{allowed:ALLOWED_VERSION});setTimeout(()=>socket.disconnect(true),1500);return;}
   players[socket.id]={id:socket.id,playerId:null,name:'ناشناس',hasBlueTick:false,x:0,y:0,z:0,rotation:0,vehicleType:'walking',vehicleColor:'white',suspF:0,suspR:0,rideOwner:'',rideType:'',passengerCount:0,skin:'boy',signal:'',phone:'',server:null,lastSeen:Date.now(),lastDropAt:0};
+  // همگام‌سازی اسپرت ماشین برای بقیه
+  let lastTuneAt=0;
+  socket.on('playerTune',d=>{
+    const p=players[socket.id];if(!p||!p.playerId||!p.server||!d||Date.now()-lastTuneAt<1000)return;
+    lastTuneAt=Date.now();const type=String(d.type);if(!isValidCarType(type))return;
+    socket.to(roomOf(p)).emit('playerTune',{playerId:p.playerId,type,rim:cleanTune(d.rim),spoiler:cleanTune(d.spoiler),light:cleanTune(d.light),glass:cleanTune(d.glass)});
+  });
   // بوق آنلاین: شروع و پایان فوری، فقط در اتاق خود بازیکن
   let hornActive=false,hornRoom=null,hornTimer=null,lastHornStart=0;
   function stopRemoteHorn(){
