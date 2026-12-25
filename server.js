@@ -46,7 +46,7 @@ const PARKABLE_CARS = [
 ];
 const isValidCarType = t => PARKABLE_CARS.includes(t) ||
   (/^[a-z0-9_]{1,24}$/i.test(t) && t !== 'jetski' && t !== 'walking');
-const CAR_COLOR_IDS = ['gold','white','black','red','pink','purple','blue','special'];
+const CAR_COLOR_IDS = ['darkgray','gold','white','black','red','pink','purple','blue','special'];
 const cleanColor = c => CAR_COLOR_IDS.includes(String(c)) ? String(c) : 'white';
 const cleanSusp = v => {
   const n = Number(v);
